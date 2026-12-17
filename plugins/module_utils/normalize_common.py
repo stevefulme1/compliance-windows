@@ -285,6 +285,10 @@ def run_normalize(module):
     framework = module.params["framework"]
     rules_metadata_file = module.params["rules_metadata_file"]
     scanner_name = module.params.get("scanner_name", "openscap")
+    target_host = module.params.get("target_host", "")
+    if target_host and len(results_files) != 1:
+        module.fail_json(msg="target_host requires exactly one result file")
+        return
 
     rules_metadata_map = load_rules_metadata_map(rules_metadata_file)
 
@@ -299,6 +303,9 @@ def run_normalize(module):
 
         try:
             _xhost, findings = parse_xccdf_results(filepath, framework, scanner_name)
+            if target_host:
+                for finding in findings:
+                    finding["host"] = target_host
             hosts_processed += 1
             all_findings.extend(findings)
 
@@ -343,10 +350,9 @@ def run_normalize(module):
     }
 
     output_dir = os.path.dirname(output_file)
-    if output_dir and not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-
     if not module.check_mode:
+        if output_dir and not os.path.exists(output_dir):
+            os.makedirs(output_dir)
         with open(output_file, "w") as f:
             json.dump(report, f, indent=2)
 
@@ -420,6 +426,7 @@ ARGUMENT_SPEC = dict(
     certification_authority=dict(type="str", required=False, default=""),
     rules_metadata_file=dict(type="str", required=False, default=""),
     scanner_name=dict(type="str", required=False, default="openscap"),
+    target_host=dict(type="str", required=False, default=""),
     compose_post_body=dict(type="bool", required=False, default=False),
     scan_id=dict(type="str", required=False, default=""),
     ingest_token=dict(type="str", required=False, default="", no_log=True),

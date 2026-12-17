@@ -876,6 +876,41 @@ class TestRunNormalize:
 # ===================================================================
 # TestSeverityAndStatusMaps
 # ===================================================================
+def test_explicit_inventory_identity_preserves_findings(tmp_path):
+    source = TestRunNormalize()._make_single_host_xccdf(tmp_path)
+    module = _make_module(_default_params(
+        tmp_path, results_files=[source], target_host='inventory-alias',
+    ))
+    run_normalize(module)
+    report = json.loads((tmp_path / 'output.json').read_text())
+    assert len(report['findings']) == 2
+    assert {finding['host'] for finding in report['findings']} == {'inventory-alias'}
+    assert report['summary']['pass'] == 1
+    assert report['summary']['fail'] == 1
+
+
+def test_explicit_identity_rejects_multiple_sources(tmp_path):
+    module = _make_module(_default_params(
+        tmp_path, results_files=['one.xml', 'two.xml'], target_host='inventory-alias',
+    ))
+    run_normalize(module)
+    module.fail_json.assert_called_once_with(msg='target_host requires exactly one result file')
+    module.exit_json.assert_not_called()
+    assert not (tmp_path / 'output.json').exists()
+
+
+def test_check_mode_does_not_create_output_parent(tmp_path):
+    source = TestRunNormalize()._make_single_host_xccdf(tmp_path)
+    parent = tmp_path / 'must-not-exist'
+    module = _make_module(_default_params(
+        tmp_path, results_files=[source], output_file=str(parent / 'output.json'),
+    ), check_mode=True)
+    run_normalize(module)
+    assert not parent.exists()
+    assert module.exit_json.call_args.kwargs['total_findings'] == 2
+    assert module.exit_json.call_args.kwargs['changed'] is False
+
+
 class TestSeverityAndStatusMaps:
     """Direct tests on the exported mapping constants."""
 

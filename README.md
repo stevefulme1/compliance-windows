@@ -6,7 +6,7 @@
 
 Windows Server compliance profiles for DISA STIG, CIS Benchmarks, HIPAA, and PCI-DSS v4.0.
 
-DISA STIG scanning with DISA SCC (default, SCAP 1.3 certified) or PowerSTIG (DSC-based, domain-joined hosts only), and centralized normalization to Common Findings Format (CFF) for the AAP Compliance Dashboard. Regulatory crosswalks (HIPAA, PCI-DSS) are rendered as client-side dashboard widgets from primary STIG/CIS scan data (ADR-038 D4).
+DISA STIG scanning with DISA SCC (default, version-pinned) or PowerSTIG (DSC-based, domain-joined hosts only), and centralized normalization to Common Findings Format (CFF) for the AAP Compliance Dashboard. Regulatory crosswalks (HIPAA, PCI-DSS) are rendered as client-side dashboard widgets from primary STIG/CIS scan data (ADR-038 D4).
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ DISA STIG scanning with DISA SCC (default, SCAP 1.3 certified) or PowerSTIG (DSC
 
 This collection provides a compliance scanning pipeline for Windows Server environments, wrapping proven content sources and normalizing results for centralized reporting:
 
-- **DISA STIG scanning** — Uses DISA SCAP Compliance Checker (SCC) downloaded ephemerally at scan time for NIST SCAP 1.3 certified assessments
+- **DISA STIG scanning** — Uses DISA SCAP Compliance Checker (SCC) downloaded ephemerally at scan time with verified native SCAP content
 - **CIS Benchmark scanning** — Uses `infra.windows_ops` collection for CIS L1/L2 Server hardening checks (conformant, not certified)
 - **Remediation playbooks** — Direct remediation via `infra.windows_ops` or PowerSTIG DSC modules
 - **Common Findings Format** — All scan results normalize to CFF JSON for dashboard integration
@@ -48,7 +48,7 @@ This collection provides a compliance scanning pipeline for Windows Server envir
 
 | Framework | Version | Certification | Scanner | Status |
 |-----------|---------|---------------|---------|--------|
-| DISA STIG | V2R7 | SCAP 1.3 Certified | DISA SCC | Active |
+| DISA STIG | Per-OS pinned SCAP revision | Exact-version qualification required | DISA SCC | See [native content](docs/scanning.md#disa-scc-scanner) |
 | CIS Benchmark L1 Server | 3.0.0 | CIS Conformant | infra.windows_ops | Active |
 | CIS Benchmark L2 Server | 3.0.0 | CIS Conformant | infra.windows_ops | Active |
 | HIPAA Security Rule | 2013 | Crosswalk view | N/A | Mapping only |
@@ -62,11 +62,15 @@ The collection supports three scanner backends:
 
 | Scanner | Certification | Distribution | Use Case |
 |---------|---------------|--------------|----------|
-| **DISA SCC** (default) | SCAP 1.3 Certified | Portable download from dl.dod.cyber.mil | STIG compliance scanning for all hosts |
+| **DISA SCC** (default) | Exact-version qualification required | Portable download from dl.dod.cyber.mil | STIG compliance scanning for all hosts |
 | **PowerSTIG** | Uncertified | PowerShell module (installed on targets) | Domain-joined hosts with Active Directory (limited eval) |
 | **infra.windows_ops** | Conformant (not certified) | Embedded in EE | CIS L1/L2 hardening checks (future) |
 
-**DISA SCC** is the default scanner. It uses selective benchmark enablement per host OS version in mixed fleets (WS2019/WS2022/WS2025), with rescue blocks for per-host timeout resilience. SCC is deployed as a portable binary (not installed) and cleaned up after each scan. Default MAC classification level is `MAC-1_Classified`, evaluating all 285 STIG rules.
+**DISA SCC** is the default scanner. Its manifest pins native Windows Server
+2019, 2022 and 2025 benchmarks independently. SCC is deployed portably and its
+owned files are removed after assessment. Default profile is `MAC-1_Classified`.
+Source coverage is 220, 216 and 226 rules respectively; these counts do not
+represent full manual STIG coverage or passing findings.
 
 **PowerSTIG** is secondary, restricted to domain-joined hosts with Active Directory and certificate infrastructure. Standalone (non-domain) hosts fail across all Windows Server versions (2016-2025). See [docs/scanner-selection-guide.md](docs/scanner-selection-guide.md) for choosing between scanners.
 
@@ -74,7 +78,7 @@ The collection supports three scanner backends:
 
 ## Requirements
 
-- Ansible >= 2.16
+- ansible-core >= 2.18
 - `infra.windows_ops` >= 2.0.1
 - `ansible.windows` >= 2.0.0
 - Python: `pywinrm`, `requests-credssp`, `requests-ntlm`
@@ -83,7 +87,7 @@ The collection supports three scanner backends:
 
 ## Quick Start
 
-### Scan (STIG with SCC — default, certified)
+### Scan (STIG with SCC — default)
 
 ```bash
 ansible-playbook security.compliance_windows.run_scc \
@@ -91,7 +95,7 @@ ansible-playbook security.compliance_windows.run_scc \
   -e scan_id=$(uuidgen)
 ```
 
-This runs a DISA SCC SCAP 1.3 certified scan with per-host OS benchmark selection.
+This runs a native SCC assessment with pinned content and per-host result validation. See [acquisition, staging and coverage limits](docs/scanning.md#disa-scc-scanner).
 
 ### Scan (STIG with PowerSTIG — domain-joined only)
 
@@ -123,7 +127,7 @@ ansible-playbook security.compliance_windows.verify-windows-stig \
 ```
 security.compliance_windows/
 ├── playbooks/
-│   ├── run_scc.yml                  # DISA STIG scan with SCC (default, certified)
+│   ├── run_scc.yml                  # DISA STIG scan with SCC (default, version-pinned)
 │   ├── run_powerstig.yml            # DISA STIG scan with PowerSTIG (domain-joined)
 │   ├── remediate-windows-stig.yml   # STIG remediation
 │   ├── remediate-windows-cis.yml    # CIS remediation
@@ -171,7 +175,7 @@ security.compliance_windows/
 
 | Playbook | Runs On | Description |
 |----------|---------|-------------|
-| `run_scc.yml` | Windows targets + EE | DISA STIG scan with SCC (default, certified). 3-play pipeline: download SCC, scan with per-host OS benchmark selection, normalize + stream results |
+| `run_scc.yml` | Windows targets + EE | DISA STIG scan with SCC (default, version-pinned). 3-play pipeline: download SCC, scan with per-host OS benchmark selection, normalize + stream results |
 | `run_powerstig.yml` | Windows targets | DISA STIG scan with PowerSTIG DSC (domain-joined hosts only) |
 | `remediate-windows-stig.yml` | Windows targets | Apply STIG controls via infra.windows_ops or PowerSTIG |
 | `remediate-windows-cis.yml` | Windows targets | Apply CIS controls via infra.windows_ops |
@@ -224,7 +228,8 @@ See [docs/crosswalks.md](docs/crosswalks.md) for detailed crosswalk design and i
 
 ## Execution Environment
 
-A single unified EE supports all scanner backends (PowerSTIG, SCC, and CIS):
+The current legacy EE definition contains dependencies for all scanner backends
+(PowerSTIG, SCC, and CIS):
 
 - Python: `pywinrm`, `requests-credssp`, `requests-ntlm`
 - Collections: `ansible.windows`, `community.windows`, `infra.windows_ops`
@@ -232,6 +237,9 @@ A single unified EE supports all scanner backends (PowerSTIG, SCC, and CIS):
 - SCAP benchmarks pre-baked (for SCC scanner path)
 
 PowerSTIG is a Windows PowerShell module installed on the TARGET, not in the EE.
+The target platform is AAP 2.7. Three separate profile EEs, image pinning, portal
+builds and AAP qualification remain separate packaging and integration work;
+native SCC tests do not qualify the legacy EE for that target.
 
 ### Build the EE
 

@@ -19,7 +19,7 @@ The collection supports three scanner backends, selected via the `scanner` varia
 
 | Scanner | Value | Certification | Use Case |
 |---------|-------|---------------|----------|
-| DISA SCC | `scc` (default) | SCAP 1.3 Certified | DoD/FedRAMP STIG compliance audits |
+| DISA SCC | `scc` (default) | Exact-version qualification required | Native DISA SCAP assessment |
 | PowerSTIG | `powerstig` | Uncertified | PowerShell DSC environments (limited eval) |
 | infra.windows_ops | `ansible` | Conformant | CIS hardening checks |
 
@@ -36,77 +36,98 @@ Set the scanner in playbook extra_vars or Controller JT variables:
 
 ## DISA SCC Scanner
 
-**DISA SCAP Compliance Checker (SCC)** is NIST SCAP 1.3 validated and produces certified STIG assessment results accepted by DoD and FedRAMP auditors.
+`run_scc.yml` performs an assessment in one job: execution-node preparation,
+native Windows assessment, then per-host normalization through the existing
+`normalize_xccdf` module. It does not remediate the target.
 
-### How It Works
+The authoritative artifact manifest is [`vars/scc_artifacts.yml`](../vars/scc_artifacts.yml).
+It pins SCC 5.16, its published SHA256, the portable archive and executable,
+and these native DISA SCAP packages:
 
-1. **Download SCC**: The scanner is downloaded ephemerally from `dl.dod.cyber.mil` at scan time due to NIWC trade secret licensing restrictions. The collection includes a download role that caches SCC in `/tmp/disa-scc/` on the execution node.
+| Windows Server | Build | Executable SCAP revision | Source rule definitions | Manual STIG reference |
+| --- | --- | --- | --- | --- |
+| 2019 | 17763 | V3R9 / 003.009 | 220 | V3R9, 282 rules |
+| 2022 | 20348 | V2R11 / 002.011 | 216 | V2R11, 277 rules |
+| 2025 | 26100 | V1R2 / 001.002 | 226 | V1R4, 291 rules |
 
-2. **Transfer to targets**: SCC binaries are copied to each Windows target (via SSH or WinRM).
+These counts describe source definitions, not passing findings. Profile selection,
+CPE applicability and the host's role determine the results. Executable SCAP
+coverage is smaller than the full manual STIG. In particular, the published
+2025 SCAP revision differs from the manual V1R4 revision. A successful scanner
+run does not close the remaining manual or later-revision requirements.
 
-3. **Copy SCAP content**: XCCDF datastreams are copied from the execution environment to each target.
+### Acquisition and integrity
 
-4. **Run scan**: SCC runs as a CLI tool on each target, consuming the XCCDF datastream and producing XCCDF result XML. All `cscc.exe` invocations use a consistent `-u` userDir parameter (the target results directory) to ensure SCC state persists across operations. Inconsistent userDir paths can cause intermittent zero-results failures.
+SCC binaries are acquired at runtime under ADR-038 and are never packaged in a
+distributed EE. HTTPS downloads and explicitly staged files must match the
+manifest. Existing cache files are verified on every use; age does not establish
+integrity. Corrupt, missing offline, wrong-version and unsupported OS inputs fail
+visibly. An empty checksum or a cross-version fallback is not supported.
 
-5. **Fetch results**: Result XML files are fetched back to the execution node. Results are filtered to Windows Server STIG benchmarks only (not Chrome, Adobe, IIS, etc.). When multiple STIG versions are installed, only the latest version is fetched.
+Preparation uses a private unique workspace. Each target receives the verified
+portable ZIP, which is verified again before extraction, and its own pinned
+benchmark. Configuration and results use separate owned directories. Only the
+native benchmark/version is enabled; CPE applicability remains enabled.
 
-6. **Normalize**: The `normalize_stig_findings` role parses XCCDF XML and outputs CFF JSON. The normalizer receives a `scanner_name` parameter to correctly tag findings.
+The result must contain exactly the requested benchmark, version, profile,
+target identity and source rule IDs. Scanner exit status alone cannot establish
+success. Missing, ambiguous, malformed, partial or foreign results fail. XCCDF
+statuses are validated before normalization; manual/error/unknown outcomes do
+not become PASS.
 
-7. **Cleanup**: SCC binaries and SCAP content are removed from targets.
+### Offline and normal operation
 
-### SCC Configuration
+For a connected scan, the pinned scanner and any missing benchmark are downloaded
+from DISA. For offline use, stage the outer bundle and the three exact benchmark
+filenames from the manifest on the execution node:
 
-SCC is downloaded once per scan job and cached in the execution node's `/tmp/disa-scc/` directory. If a cached copy exists and is less than 7 days old, it is reused. Otherwise, a fresh copy is downloaded.
-
-**MAC Classification Level**: SCC defaults to `MAC-1_Classified`, which evaluates all 285 STIG rules. This can be changed via the `scc_mac_level` variable:
-
-```yaml
-- name: Scan with different MAC level
-  hosts: windows
-  vars:
-    scanner: scc
-    scc_mac_level: MAC-3_Sensitive  # Evaluates ~100 of 285 rules
+```bash
+ansible-playbook security.compliance_windows.run_scc -i inventory.yml \
+  -e compliance_target_hosts=windows \
+  -e scc_offline=true \
+  -e scc_bundle_path=/srv/compliance/scc-5.16_Windows_bundle.zip \
+  -e scap_content_ee_dir=/srv/compliance/scap \
+  -e scc_evidence_dir=/srv/compliance/evidence
 ```
 
-Available MAC levels (from most to least restrictive):
-- `MAC-1_Classified` (default) — evaluates all rules
-- `MAC-2_Sensitive` — evaluates ~200 rules
-- `MAC-3_Sensitive` — evaluates ~100 rules
+The evidence parent must already exist and be private. Set `scc_mac_level` to a
+profile actually declared by the native source, for example `MAC-1_Classified`
+(the default) or `MAC-3_Sensitive`. There is no fixed per-profile PASS count.
 
-```yaml
-- name: Download DISA SCC (ephemeral)
-  ansible.builtin.get_url:
-    url: https://dl.dod.cyber.mil/wp-content/uploads/stigs/zip/scc-latest.zip
-    dest: /tmp/disa-scc/scc-latest.zip
-    mode: '0644'
-  delegate_to: localhost
-  run_once: true
-  when: >
-    not ansible_check_mode and
-    (not scc_cache_stat.stat.exists or
-     (ansible_date_time.epoch | int) - scc_cache_stat.stat.mtime > 604800)
-```
+| Variable | Meaning |
+| --- | --- |
+| `compliance_target_hosts` | Nonempty inventory pattern; defaults to all non-localhost hosts. |
+| `scc_bundle_path` | Optional pre-staged outer bundle; explicit missing/corrupt files fail. |
+| `scc_cache_dir` | Optional read-only staging directory; default `/tmp/compliance-scc`. |
+| `scc_offline` | Require local scanner and native benchmark staging; prohibit downloads. |
+| `scap_content_ee_dir` | Benchmark staging directory; default `/usr/share/scap/windows`. |
+| `scc_share_path` | Optional target-accessible directory containing the exact pinned `scc-5.16_Windows.zip` portable archive. Unpacked share trees are not executed. |
+| `fetch_dest_dir` | Optional existing parent for the unique execution-node workspace. |
+| `target_scc_dir`, `target_results_dir` | Optional existing target parents; caller-owned directories are preserved. |
+| `scc_scan_timeout` | Native scan timeout in seconds; default 1200. |
+| `scc_evidence_dir` | Optional existing parent for private current-run XML and provenance. |
+| `scc_rules_metadata_files` | Optional mapping from OS year to independently version-matched rules metadata. No 2022 fallback is used. |
+| `backstage_api_url`, `scan_id`, `ingest_token` | Optional HTTPS ingestion endpoint and per-scan credentials; token output is suppressed. |
 
-This pattern ensures:
-- No SCC binaries embedded in the EE (licensing compliance)
-- Minimal network overhead (download once per job, not per host)
-- Cache invalidation (fresh copy every 7 days)
+`--check` validates target selection and native identity without acquiring,
+extracting or running SCC, creating scan workspaces, or posting findings. It does
+not claim that an actual scan or artifact qualification occurred.
 
-### SCC Output Format
+### Results and cleanup
 
-SCC produces XCCDF 1.2 result XML:
+Each inventory identity is explicitly associated with its own validated result.
+The shared normalizer retains the current CFF interface; the planned OCSF
+migration is separate. Certification defaults to `uncertified`: a product name
+alone is not evidence that this exact scanner/version/content scope is certified.
 
-```xml
-<xccdf:TestResult>
-  <xccdf:rule-result idref="xccdf_mil.disa.stig_rule_V-254239" time="2025-01-15T10:30:00" severity="high">
-    <xccdf:result>fail</xccdf:result>
-    <xccdf:ident system="http://cyber.mil/legacy">V-254239</xccdf:ident>
-    <xccdf:check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
-      <xccdf:check-content-ref href="U_MS_Windows_Server_2022_STIG_V2R7_OVAL.xml" name="oval:mil.disa.stig.windows:def:1000" />
-    </xccdf:check>
-  </xccdf:rule-result>
-</xccdf:TestResult>
-```
+Every selected host must complete. Unreachable or failed hosts remain incomplete;
+partial jobs never finalize ingestion or report overall success. Target-owned
+workspaces are removed in `always`, followed by independent checks. Execution-node
+staging is removed after final reconciliation, including failed jobs. Transport
+loss can prevent target cleanup; that failure must be reported and the owned path
+cleaned after connectivity returns. Caller-owned cache/share/input/evidence
+parents are preserved. Requested evidence contains XML and provenance, never SCC
+binaries or ingestion credentials.
 
 ## infra.windows_ops Scanner
 
@@ -208,7 +229,7 @@ All scanners normalize to **Common Findings Format (CFF)**, a standardized JSON 
   "framework": "DISA_STIG",
   "version": "V2R7",
   "scanner": "scc",
-  "certification_status": "certified",
+  "certification_status": "uncertified",
   "findings": [
     {
       "rule_id": "V-254239",

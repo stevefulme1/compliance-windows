@@ -1,0 +1,12 @@
+---
+minor_changes:
+  - run_scc - pin SCC 5.16 and independent native Windows Server 2019/2022/2025 executable SCAP packages with verified runtime and offline acquisition.
+  - scap_content_info - add read-only source and result validation for benchmark, version, profile, target and complete source rule identities.
+  - normalize_xccdf - support explicit inventory identity for one result and avoid creating output directories in check mode.
+bugfixes:
+  - run_scc - remove Windows 2025 cross-version fallback and CPE bypass, reject missing or partial output
+    and preserve caller-owned resources during verified cleanup.
+  - run_scc - reconcile every selected host before finalizing ingestion and fail incomplete jobs.
+breaking_changes:
+  - The minimum supported ansible-core version is now 2.18. SCC version/checksum overrides must match
+    the pinned manifest; share staging requires the verified portable ZIP rather than an unpacked tree.

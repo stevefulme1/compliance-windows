@@ -6,8 +6,8 @@ This guide helps you choose between the two STIG scanner backends available in t
 
 | | DISA SCC (default) | PowerSTIG |
 |---|---|---|
-| **Certification** | SCAP 1.3 Validated (NIST) | Uncertified |
-| **STIG coverage** | ~100 automated rules (varies by MAC level) | 83% (206/247 rules) |
+| **Certification** | Exact-version qualification required | Uncertified |
+| **STIG coverage** | 220/216/226 native source rules (2019/2022/2025); profile/applicability dependent | 83% (206/247 rules) |
 | **Prerequisites on target** | None (portable deployment) | Active Directory domain membership |
 | **Prerequisites in EE** | unzip, SCAP benchmarks | None |
 | **Network requirements** | Download from dl.dod.cyber.mil (cached) | None at scan time |
@@ -15,24 +15,20 @@ This guide helps you choose between the two STIG scanner backends available in t
 | **Remediation engine** | Separate (infra.windows_ops or PowerSTIG) | Same DSC engine (Start-DscConfiguration) |
 | **Scan playbook** | `run_scc.yml` | `run_powerstig.yml` |
 | **Output format** | XCCDF XML → CFF via normalize_xccdf module | DSC JSON → CFF via filter plugin |
-| **License** | Public domain (free, not open source) | MIT (open source) |
+| **License** | SCC EULA; runtime acquisition under ADR-038 | MIT (open source) |
 
 ## When to Use DISA SCC (Recommended Default)
 
 Choose SCC when:
 
 - **Standalone or domain-joined hosts** — SCC works on any Windows Server, regardless of Active Directory membership
-- **DISA audit certification required** — SCC produces SCAP 1.3 validated results accepted for DoD RMF, FedRAMP, and NIST assessments
+- **DISA SCAP assessment** — preserve the native benchmark and independently verify any certification claim for the actual scanner version and scope
 - **XCCDF result archival** — SCC produces standard XCCDF XML importable into STIG Viewer, eMASS, or other DoD tools
 - **No pre-installation on targets** — SCC is deployed portably at scan time, zero persistent footprint
 
-**Expected SCC results** (MAC-1_Classified, Windows Server 2022 STIG):
-- ~100 automated rules evaluated
-- ~162 not_applicable (manual review or not configured)
-- ~23 manual review required
-- Total: 285 rules in the STIG
-
-**Note**: Windows Server 2025 SCAP benchmarks are pending release from NIWC Atlantic. WS2025 scans currently use the WS2022 benchmark with CPE override.
+Native package revisions, offline staging, result validation and manual STIG
+coverage limits are maintained in [Scanning](scanning.md#disa-scc-scanner).
+Windows 2025 uses its native benchmark; a 2022 fallback or CPE bypass is rejected.
 
 ## When to Use PowerSTIG
 
@@ -79,7 +75,7 @@ Both scan JTs feed findings to the same compliance profile. The dashboard shows 
 
 ### DISA SCC at Scale
 
-- **File transfer** — SCC directory (~80 MB) copied from EE to each target via WinRM. Set `scc_share_path` to a UNC path (e.g. `\\fileserver\compliance\scc`) to pull from a network share instead, reducing WinRM overhead to near zero
+- **File transfer** — Pinned portable SCC ZIP (~62 MB) copied from EE to each target via WinRM. Set `scc_share_path` to a UNC path (e.g. `\\fileserver\compliance\scc`) containing the verified portable ZIP to copy from a network share instead, reducing WinRM overhead to near zero
 - **SCAP content** — one matching benchmark (~240 KB) per host (OS version auto-detected)
 - **Scan time** — ~5 minutes per host with selective benchmark enablement
 - **Parallelism** — limited only by Ansible forks setting
@@ -112,8 +108,8 @@ Pre-stage the SCC bundle on the execution node:
 
 ```bash
 # Download on a connected machine, transfer to the execution node:
-scp scc-5.14_Windows_bundle.zip ee-node:/tmp/compliance-scc/
-# Verify: sha256sum scc-5.14_Windows_bundle.zip
+scp scc-5.16_Windows_bundle.zip ee-node:/tmp/compliance-scc/
+# Verify: sha256sum scc-5.16_Windows_bundle.zip
 # Expected: 3f6491cbe3975bd4432ab01b694599e26e068f13de3a21757371791572ca1ebb
 ```
 

@@ -1,0 +1,113 @@
+---
+- name: Create caller-owned test parents
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: scc-controller-test-
+  register: scc_test_root
+
+- name: Test actual acquisition, failure propagation and owned cleanup
+  block:
+    - name: Generate inert integrity fixtures
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ role_path }}/files/artifacts.py", "{{ scc_test_root.path }}"]
+      changed_when: true
+
+    - name: Create an unrelated sibling that cleanup must preserve
+      ansible.builtin.copy:
+        dest: "{{ scc_test_root.path }}/keep.txt"
+        content: caller-owned
+        mode: '0600'
+
+    - name: Create a symlink staging fixture that must be rejected
+      ansible.builtin.file:
+        src: "{{ scc_test_root.path }}/bundle.zip"
+        dest: "{{ scc_test_root.path }}/symlink.zip"
+        state: link
+
+    - name: Execute actual production tasks for every integrity boundary
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - "{{ role_path }}/files/prepare.yml"
+          - -i
+          - fixture,
+          - -e
+          - >-
+            {{ {'fixture_root': scc_test_root.path, 'collection_root': role_path ~ '/../../../../',
+                'compliance_target_hosts': 'fixture', 'scc_offline': true,
+                'scc_bundle_path': scc_test_root.path ~ '/' ~ (item.bundle | default('bundle.zip')),
+                'fetch_dest_dir': scc_test_root.path,
+                'failure_field': item.field} | to_json }}
+          - "{{ '--check' if item.check else '--diff' }}"
+      loop:
+        - {field: '', check: false, rc: 0}
+        - {field: '', check: true, rc: 0}
+        - {field: sha256, check: false, rc: 2}
+        - {field: portable_sha256, check: false, rc: 2}
+        - {field: executable_sha256, check: false, rc: 2}
+        - {field: '', check: false, rc: 2, bundle: missing.zip}
+        - {field: '', check: false, rc: 2, bundle: symlink.zip}
+      loop_control:
+        label: "{{ item }}"
+      register: scc_test_prepare
+      changed_when: false
+      failed_when: scc_test_prepare.rc != item.rc
+
+    - name: Write an unreachable fixture with no Windows changes
+      ansible.builtin.copy:
+        dest: "{{ scc_test_root.path }}/inventory.yml"
+        mode: '0600'
+        content: |
+          all:
+            hosts:
+              unreachable_fixture:
+                ansible_host: 127.0.0.1
+                ansible_port: 1
+                ansible_connection: ssh
+                ansible_connect_timeout: 1
+
+    - name: Require all-host failure to reach final reconciliation and cleanup
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - "{{ role_path }}/../../../../playbooks/run_scc.yml"
+          - -i
+          - "{{ scc_test_root.path }}/inventory.yml"
+          - -e
+          - "@{{ scc_test_root.path }}/manifest.json"
+          - -e
+          - >-
+            {{ {'scc_offline': true, 'scc_bundle_path': scc_test_root.path ~ '/bundle.zip',
+                'fetch_dest_dir': scc_test_root.path} | to_json }}
+      register: scc_test_unreachable
+      changed_when: false
+      failed_when: >-
+        scc_test_unreachable.rc != 2 or
+        'SCC assessment is incomplete' not in scc_test_unreachable.stdout or
+        'Independently verify local staging cleanup' not in scc_test_unreachable.stdout
+
+    - name: Verify no scan workspace was left in the caller-owned parent
+      ansible.builtin.find:
+        paths: "{{ scc_test_root.path }}"
+        patterns: compliance-scc-*
+        file_type: directory
+      register: scc_test_remaining
+      failed_when: scc_test_remaining.matched != 0
+
+    - name: Independently verify the caller-owned sibling is unchanged
+      ansible.builtin.slurp:
+        src: "{{ scc_test_root.path }}/keep.txt"
+      register: scc_test_sibling
+      failed_when: scc_test_sibling.content | b64decode != 'caller-owned'
+
+  always:
+    - name: Remove the test-owned parent
+      ansible.builtin.file:
+        path: "{{ scc_test_root.path }}"
+        state: absent
+
+    - name: Independently verify test-owned parent cleanup
+      ansible.builtin.stat:
+        path: "{{ scc_test_root.path }}"
+      register: scc_test_parent_cleanup
+      failed_when: scc_test_parent_cleanup.stat.exists

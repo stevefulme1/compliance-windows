@@ -63,6 +63,14 @@ options:
     required: false
     default: openscap
     version_added: "0.1.0"
+  target_host:
+    description:
+      - Explicit inventory hostname for one independently validated result file.
+      - Preserves host association when collision-safe local filenames are used.
+      - Must not be used to associate multiple result files with one host.
+    type: str
+    default: ''
+    version_added: '0.2.0'
   compose_post_body:
     description: Whether to compose an NDJSON POST body alongside JSON output.
     type: bool
