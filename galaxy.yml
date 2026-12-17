@@ -33,6 +33,8 @@ build_ignore:
   - .git
   - .github
   - .gitignore
+  - .coverage*
+  - .pytest_cache
   - tests
   - ee
   - docs

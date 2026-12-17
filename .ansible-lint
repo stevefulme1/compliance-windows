@@ -15,5 +15,6 @@ mock_modules:
   - security.compliance_windows.compliance_evaluate
   - security.compliance_windows.normalize_powerstig
   - security.compliance_windows.normalize_xccdf
+  - security.compliance_windows.scap_content_info
 
 offline: true

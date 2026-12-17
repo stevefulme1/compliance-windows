@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .ansible/
 tests/output/
+.pytest_cache/
+.coverage*

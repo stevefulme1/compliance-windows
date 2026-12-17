@@ -1,5 +1,6 @@
 ---
 changelog_filename_version_depth: 0
+changelog_filename_template: ../CHANGELOG.rst
 changes_file: changelog.yml
 changes_format: combined
 keep_fragments: false
